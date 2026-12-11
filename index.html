@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AI God Sandbox (Level 3)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+  body { background: #0a0a0f; color: #fff; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+  canvas { flex: 1; width: 100%; display: block; touch-action: none; }
+  #hud { position: absolute; top: 10px; left: 10px; right: 10px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
+  .badge { background: rgba(15, 15, 25, 0.85); border: 1px solid #333; padding: 6px 10px; border-radius: 8px; font-size: 12px; backdrop-filter: blur(4px); }
+  #log { color: #a78bfa; max-height: 70px; overflow-y: auto; pointer-events: auto; }
+  #controls { background: #12121a; padding: 10px; display: flex; gap: 8px; border-top: 1px solid #2a2a3a; }
+  input { flex: 1; background: #1e1e2e; border: 1px solid #3f3f5a; color: #fff; padding: 12px; border-radius: 10px; font-size: 16px; outline: none; }
+  button { background: #7c3aed; color: #fff; border: none; padding: 0 18px; border-radius: 10px; font-weight: bold; font-size: 15px; cursor: pointer; }
+  button:disabled { background: #444; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="badge" id="status">Реальность: Базовая | Время: 1.0x | Грав: 0.3</div>
+  <div class="badge" id="log">Введи любую идею, закон физики или способность...</div>
+</div>
+
+<canvas id="world"></canvas>
+
+<div id="controls">
+  <input type="text" id="promptInput" placeholder="Чёрная дыра, остановка времени..." />
+  <button id="castBtn">Создать</button>
+</div>
+
+<script>
+// ВСТАВЬТЕ СЮДА ВАШ НОВЫЙ КЛЮЧ ИЗ GOOGLE AI STUDIO
+const API_KEY = "ВАШ_НОВЫЙ_API_КЛЮЧ";
+
+const canvas = document.getElementById('world');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+const inputEl = document.getElementById('promptInput');
+const btnEl = document.getElementById('castBtn');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight - document.getElementById('controls').offsetHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const universe = {
+  name: "Базовая реальность",
+  bgColor: "#0a0a0f",
+  gravityX: 0,
+  gravityY: 0.3,
+  timeScale: 1.0,
+  shake: 0,
+  godMode: false,
+  friction: 0.99,
+  bounce: 0.7
+};
+
+const player = { x: W / 2, y: H / 2, vx: 0, vy: 0, r: 16, color: "#38bdf8" };
+let entities = [];
+let fields = [];
+
+function spawnInitialWorld() {
+  entities = [];
+  for (let i = 0; i < 35; i++) {
+    entities.push({
+      x: Math.random() * W,
+      y: Math.random() * (H * 0.7),
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
+      r: 6 + Math.random() * 14,
+      color: `hsl(${Math.random() * 360}, 70%, 60%)`
+    });
+  }
+}
+spawnInitialWorld();
+
+let dragging = false;
+canvas.addEventListener('pointerdown', e => {
+  const rect = canvas.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+  if (Math.hypot(px - player.x, py - player.y) < 55) {
+    dragging = true;
+  } else {
+    fields.push({ x: px, y: py, radius: 150, force: 8, life: 15, color: "rgba(255,255,255,0.2)", destroyCenter: false });
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const rect = canvas.getBoundingClientRect();
+  player.x = e.clientX - rect.left;
+  player.y = e.clientY - rect.top;
+  player.vx = 0;
+  player.vy = 0;
+});
+canvas.addEventListener('pointerup', () => dragging = false);
+
+const SYSTEM_PROMPT = `Ты — ядро генеративного физического игрового движка 3-го уровня. 
+Игрок вводит любую концепцию (от землетрясения и чёрной дыры до переписывания законов физики, бессмертия, создания новой вселенной или всемогущества).
+Интерпретируй смысл и верни ТОЛЬКО валидный JSON (без markdown-разметки) по схеме:
+{
+  "narrative": "Короткое описание того, как реальность изменилась (1 предложение)",
+  "world": {
+    "name": "Название измерения/состояния",
+    "bgColor": "#hex цвет фона",
+    "gravityX": число от -2 до 2,
+    "gravityY": число от -2 до 2 (0.3 норма, 0 невесомость),
+    "timeScale": число (1.0 норма, 0.05 остановка времени, 2.5 ускорение, -1 обратный ход),
+    "shake": число от 0 до 30 (тряска экрана),
+    "godMode": boolean (всемогущество игрока),
+    "bounce": число от 0.1 до 1.5 (упругость)
+  },
+  "fields": [
+    {
+      "x_ratio": число от 0.1 до 0.9,
+      "y_ratio": число от 0.1 до 0.9,
+      "radius": число от 50 до 800,
+      "force": число от -25 до 25 (отрицательное = притяжение/чёрная дыра, положительное = взрыв),
+      "life": число кадров от 60 до 900 (9999 = постоянно),
+      "color": "rgba(r,g,b,0.3)",
+      "destroyCenter": boolean
+    }
+  ],
+  "spawn": {
+    "count": число новых объектов от 0 до 50,
+    "color": "#hex цвет",
+    "size": число от 4 до 30,
+    "resetOld": boolean (true если создаётся новая вселенная с нуля)
+  }
+}`;
+
+async function executeIdea(userText) {
+  if (!API_KEY || API_KEY.includes("ВАШ_НОВЫЙ")) {
+    logEl.textContent = "Ошибка: вставьте ваш новый API-ключ Gemini в код файла index.html!";
+    return;
+  }
+
+  btnEl.disabled = true;
+  btnEl.textContent = "...";
+  logEl.textContent = "ИИ переписывает законы реальности...";
+
+  try {
+    const url = `https://googleapis.com{API_KEY}`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ parts: [{ text: `Текущее состояние: ${JSON.stringify(universe)}. Идея игрока: "${userText}"` }] }],
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    });
+
+    const data = await response.json();
+    if (data.error) throw new Error(data.error.message);
+
+    const rawText = data.candidates[0].content.parts[0].text;
+    const cmd = JSON.parse(rawText);
+
+    if (cmd.world) Object.assign(universe, cmd.world);
+    if (cmd.narrative) logEl.textContent = cmd.narrative;
+
+    if (Array.isArray(cmd.fields)) {
+      cmd.fields.forEach(f => {
+        fields.push({
+          x: (f.x_ratio || 0.5) * W,
+          y: (f.y_ratio || 0.5) * H,
+          radius: f.radius || 200,
+          force: f.force || 0,
+          life: f.life || 300,
+          color: f.color || "rgba(139, 92, 246, 0.25)",
+          destroyCenter: !!f.destroyCenter
+        });
+      });
+    }
+
+    if (cmd.spawn) {
+      if (cmd.spawn.resetOld) {
+        entities = [];
+        fields = fields.slice(-2);
+      }
+      const count = Math.min(cmd.spawn.count || 0, 60);
+      for (let i = 0; i < count; i++) {
+        entities.push({
+          x: Math.random() * W,
+          y: Math.random() * H,
+          vx: (Math.random() - 0.5) * 6,
+          vy: (Math.random() - 0.5) * 6,
+          r: cmd.spawn.size || 10,
+          color: cmd.spawn.color || "#f472b6"
+        });
+      }
+    }
+
+    updateHUD();
+  } catch (err) {
+    logEl.textContent = "Ошибка ИИ: " + err.message;
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = "Создать";
+  }
+}
+
+function updateHUD() {
+  statusEl.textContent = `${universe.name} | Время: ${universe.timeScale}x | Грав: ${universe.gravityY} | Бог: ${universe.godMode ? 'ДА' : 'НЕТ'}`;
+}
+
+btnEl.addEventListener('click', () => {
+  const val = inputEl.value.trim();
+  if (val) {
+    executeIdea(val);
+    inputEl.value = "";
+  }
+});
+
+function loop() {
+  ctx.save();
+  if (universe.shake > 0) {
+    const dx = (Math.random() - 0.5) * universe.shake;
+    const dy = (Math.random() - 0.5) * universe.shake;
+    ctx.translate(dx, dy);
+    universe.shake *= 0.96;
+    if (universe.shake < 0.2) universe.shake = 0;
+  }
+
+  ctx.fillStyle = universe.bgColor;
+  ctx.fillRect(0, 0, W, H);
+
+  const dt = universe.timeScale;
+
+  for (let i = fields.length - 1; i >= 0; i--) {
+    const f = fields[i];
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+    ctx.fillStyle = f.color;
+    ctx.fill();
+
+    for (let j = entities.length - 1; j >= 0; j--) {
+      const e = entities[j];
+      const dx = e.x - f.x;
+      const dy = e.y - f.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < f.radius && dist > 1) {
+        if (f.destroyCenter && dist < 20) {
+          entities.splice(j, 1);
+          continue;
+        }
+        const power = (1 - dist / f.radius) * f.force * 0.2 * dt;
+        e.vx += (dx / dist) * power;
+        e.vy += (dy / dist) * power;
+      }
+    }
+
+    if (f.life < 9000) {
+      f.life--;
+      if (f.life <= 0) fields.splice(i, 1);
+    }
+  }
+
+  entities.forEach(e => {
+    e.vx = (e.vx + universe.gravityX * dt) * universe.friction;
+    e.vy = (e.vy + universe.gravityY * dt) * universe.friction;
+    e.x += e.vx * dt;
+    e.y += e.vy * dt;
+
+    if (e.x < e.r) { e.x = e.r; e.vx *= -universe.bounce; }
+    if (e.x > W - e.r) { e.x = W - e.r; e.vx *= -universe.bounce; }
+    if (e.y < e.r) { e.y = e.r; e.vy *= -universe.bounce; }
+    if (e.y > H - e.r) { e.y = H - e.r; e.vy *= -universe.bounce; }
+
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+    ctx.fillStyle = e.color;
+    ctx.fill();
+  });
+
+  if (!dragging && !universe.godMode) {
+    player.vx += universe.gravityX * dt;
+    player.vy += universe.gravityY * dt;
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+    if (player.x < player.r) { player.x = player.r; player.vx *= -0.5; }
+    if (player.x > W - player.r) { player.x = W - player.r; player.vx *= -0.5; }
+    if (player.y < player.r) { player.y = player.r; player.vy *= -0.5; }
+    if (player.y > H - player.r) { player.y = H - player.r; player.vy *= -0.5; }
+  }
+
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+  
